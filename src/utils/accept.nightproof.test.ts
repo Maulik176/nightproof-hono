@@ -40,6 +40,21 @@ test('preserves delimiters immediately after an invalid equals value', () => {
   ])
 })
 
+test('prefers lowercase quality when both parameter spellings are present', () => {
+  const header = 'text/html;q=0.2;Q=0.9,application/json;q=0.5'
+  expect(parseAccept(header)).toEqual([
+    { type: 'application/json', params: { q: '0.5' }, q: 0.5 },
+    { type: 'text/html', params: { q: '0.2', Q: '0.9' }, q: 0.2 },
+  ])
+})
+
+test('preserves case when unescaping a quoted parameter value', () => {
+  const header = 'text/html;charset="UTF\\-8";q=0.5'
+  expect(parseAccept(header)).toEqual([
+    { type: 'text/html', params: { charset: 'UTF-8', q: '0.5' }, q: 0.5 },
+  ])
+})
+
 test('continues parsing parameters after an invalid parameter value', () => {
   const header = 'text/html;bad==oops;charset=utf-8;q=0.5,application/json;q=0.4'
   expect(parseAccept(header)).toEqual([
