@@ -8,6 +8,13 @@ test('skips quoted commas in an entry with a missing media type', () => {
   ])
 })
 
+test('ignores a comma after an escaped quote in an invalid entry', () => {
+  const header = ';foo="bad\\"quoted,phantom/type",application/json;q=0.4'
+  expect(parseAccept(header)).toEqual([
+    { type: 'application/json', params: { q: '0.4' }, q: 0.4 },
+  ])
+})
+
 test('trims whitespace before parameter equals signs and sorts by quality', () => {
   const header = 'text/html;charset \t=utf-8;q =0.5,application/json;q=0.9'
   expect(parseAccept(header)).toEqual([
