@@ -2,6 +2,35 @@ import { expect, it, vi } from 'vitest'
 import { ipRestriction } from '.'
 import * as ipaddr from '../../utils/ipaddr'
 import { Hono } from '../../hono'
+import { HTTPException } from '../../http-exception'
+
+it('passes the rejected client address to the allow-list error handler', async () => {
+  const app = new Hono()
+  const onError = vi.fn((remote: { addr: string; type: 'IPv4' | 'IPv6' | undefined }) =>
+    new Response(remote.addr, { status: 403 })
+  )
+  app.use('*', ipRestriction(() => '192.0.2.42', { allowList: ['192.0.2.1'] }, onError))
+  app.get('/', (c) => c.text('OK'))
+
+  const res = await app.request('/')
+  expect(res.status).toBe(403)
+  expect(await res.text()).toBe('192.0.2.42')
+  expect(onError).toHaveBeenCalledWith({ addr: '192.0.2.42', type: 'IPv4' }, expect.anything())
+})
+
+it('returns the default forbidden response for a denied client', async () => {
+  const app = new Hono()
+  app.use('*', ipRestriction(() => '192.0.2.1', { denyList: ['192.0.2.1'] }))
+  app.onError((err) => {
+    expect(err).toBeInstanceOf(HTTPException)
+    return (err as HTTPException).res!
+  })
+  app.get('/', (c) => c.text('OK'))
+
+  const res = await app.request('/')
+  expect(res.status).toBe(403)
+  expect(await res.text()).toBe('Forbidden')
+})
 
 it('distinguishes reversed IPv4-mapped clients from static IPv4 rules', async () => {
   const app = new Hono<{ Bindings: { ip: string } }>()
@@ -20,6 +49,19 @@ it('does not match the next IPv4 address against a mapped IPv6 static rule', asy
   const app = new Hono<{ Bindings: { ip: string } }>()
   app.use('/allow', ipRestriction((c) => c.env.ip, { allowList: ['::ffff:192.168.1.10'] }))
   app.use('/deny', ipRestriction((c) => c.env.ip, { denyList: ['::ffff:192.168.1.10'] }))
+  app.get('/allow', (c) => c.text('OK'))
+  app.get('/deny', (c) => c.text('OK'))
+
+  expect((await app.request('/allow', {}, { ip: '192.168.1.10' })).status).toBe(200)
+  expect((await app.request('/allow', {}, { ip: '192.168.1.11' })).status).toBe(403)
+  expect((await app.request('/deny', {}, { ip: '192.168.1.10' })).status).toBe(403)
+  expect((await app.request('/deny', {}, { ip: '192.168.1.11' })).status).toBe(200)
+})
+
+it('does not match the next IPv4 address against a static IPv4 rule', async () => {
+  const app = new Hono<{ Bindings: { ip: string } }>()
+  app.use('/allow', ipRestriction((c) => c.env.ip, { allowList: ['192.168.1.10'] }))
+  app.use('/deny', ipRestriction((c) => c.env.ip, { denyList: ['192.168.1.10'] }))
   app.get('/allow', (c) => c.text('OK'))
   app.get('/deny', (c) => c.text('OK'))
 
@@ -62,6 +104,19 @@ it('keeps IPv4 CIDR allow and deny rules within the specified /24', async () => 
   expect((await app.request('/allow', {}, { ip: '192.168.3.0' })).status).toBe(403)
   expect((await app.request('/deny', {}, { ip: '192.168.2.0' })).status).toBe(403)
   expect((await app.request('/deny', {}, { ip: '192.168.3.255' })).status).toBe(200)
+})
+
+it('does not match IPv4 clients against a native IPv6 CIDR', async () => {
+  const app = new Hono<{ Bindings: { ip: string } }>()
+  app.use('/allow', ipRestriction((c) => c.env.ip, { allowList: ['2001:db8::/32'] }))
+  app.use('/deny', ipRestriction((c) => c.env.ip, { denyList: ['2001:db8::/32'] }))
+  app.get('/allow', (c) => c.text('OK'))
+  app.get('/deny', (c) => c.text('OK'))
+
+  expect((await app.request('/allow', {}, { ip: '192.0.2.1' })).status).toBe(403)
+  expect((await app.request('/deny', {}, { ip: '192.0.2.1' })).status).toBe(200)
+  expect((await app.request('/allow', {}, { ip: '2001:db8::1' })).status).toBe(200)
+  expect((await app.request('/deny', {}, { ip: '2001:db8::1' })).status).toBe(403)
 })
 
 it('checks later IPv6 and custom allow rules after an IPv4 CIDR', async () => {
@@ -151,6 +206,21 @@ it('short-circuits a static IPv4 allow match before custom predicates', async ()
   app.get('/', (c) => c.text('OK'))
 
   const convert = vi.spyOn(ipaddr, 'convertIPv4ToBinary').mockReturnValue(0n)
+  try {
+    expect((await app.request('/')).status).toBe(200)
+    expect(customRule).not.toHaveBeenCalled()
+  } finally {
+    convert.mockRestore()
+  }
+})
+
+it('short-circuits a static zero IPv4 allow match before custom predicates', async () => {
+  const app = new Hono()
+  const customRule = vi.fn(() => false)
+  app.use('*', ipRestriction(() => '0.0.0.0', { allowList: ['0.0.0.0', customRule] }))
+  app.get('/', (c) => c.text('OK'))
+
+  const convert = vi.spyOn(ipaddr, 'convertIPv4ToBinary').mockReturnValue(1n)
   try {
     expect((await app.request('/')).status).toBe(200)
     expect(customRule).not.toHaveBeenCalled()
