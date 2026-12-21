@@ -55,10 +55,36 @@ test('preserves case when unescaping a quoted parameter value', () => {
   ])
 })
 
+test('trims whitespace from unquoted values before parameter and entry delimiters', () => {
+  const header = 'text/html;charset=utf-8 \t;q=0.5,application/json;charset=ascii  ,image/png'
+  expect(parseAccept(header)).toEqual([
+    { type: 'application/json', params: { charset: 'ascii' }, q: 1 },
+    { type: 'image/png', params: {}, q: 1 },
+    { type: 'text/html', params: { charset: 'utf-8', q: '0.5' }, q: 0.5 },
+  ])
+})
+
+test('trims trailing whitespace from a final unquoted parameter', () => {
+  const header = 'text/html;charset=utf-8 \t'
+  expect(parseAccept(header)).toEqual([
+    { type: 'text/html', params: { charset: 'utf-8' }, q: 1 },
+  ])
+})
+
 test('continues parsing parameters after an invalid parameter value', () => {
   const header = 'text/html;bad==oops;charset=utf-8;q=0.5,application/json;q=0.4'
   expect(parseAccept(header)).toEqual([
     { type: 'text/html', params: { charset: 'utf-8', q: '0.5' }, q: 0.5 },
     { type: 'application/json', params: { q: '0.4' }, q: 0.4 },
+  ])
+})
+
+test('defaults lowercase and mixed-case nan qualities while preserving preference', () => {
+  const header = 'application/json;q=0.8,text/html;q=nan,image/png;q=Nan,application/xml;q=NaN'
+  expect(parseAccept(header)).toEqual([
+    { type: 'text/html', params: { q: 'nan' }, q: 1 },
+    { type: 'image/png', params: { q: 'Nan' }, q: 1 },
+    { type: 'application/json', params: { q: '0.8' }, q: 0.8 },
+    { type: 'application/xml', params: { q: 'NaN' }, q: 0 },
   ])
 })
